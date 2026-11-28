@@ -237,6 +237,10 @@
                 text-align: left;
                 gap: 4px 12px !important;
             }
+            #openTradesList .trade-row {
+                gap: 4px 8px !important;
+                padding: 8px 10px !important;
+            }
         }
     </style>
 <base target="_blank">
@@ -1079,10 +1083,12 @@
                 const displayCoin = p.coin.includes(':') ? p.coin.split(':')[1] : p.coin;
 
                 openHtml += '<div class="trade-row" style="display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; max-width: 100%; margin: 5px 10px; padding: 8px 14px; border: 1px solid rgba(255,20,147,0.2); border-radius: 6px;">';
-                openHtml += '<span style="color: #00ffff; font-weight: bold; min-width: 70px;">' + displayCoin + '</span>';
+                openHtml += '<span style="color: #00ffff; font-weight: bold; min-width: 52px;">' + displayCoin + '</span>';
                 openHtml += '<span style="color: ' + sideColor + '; font-weight: bold; min-width: 45px;">' + sideText + '</span>';
-                openHtml += '<span style="color: #ffffff; font-size: 11px;">Entry: ' + p.entryPx.toFixed(2) + '</span>';
-                openHtml += '<span style="color: #ffffff; font-size: 11px;">Mark: ' + (markPx ? markPx.toFixed(2) : '—') + '</span>';
+                openHtml += '<span style="display: inline-flex; flex-direction: column; gap: 3px; text-align: left;">';
+                openHtml += '<span style="display: block; color: #ffffff; font-size: 11px;">Entry: ' + p.entryPx.toFixed(2) + '</span>';
+                openHtml += '<span style="display: block; color: #ffffff; font-size: 11px;">Mark: ' + (markPx ? markPx.toFixed(2) : '—') + '</span>';
+                openHtml += '</span>';
                 openHtml += '<span style="color: ' + pnlColor + '; font-weight: bold; min-width: 55px;">' + pnlDisplay + '</span>';
                 openHtml += '</div>';
             });
