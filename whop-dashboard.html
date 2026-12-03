@@ -772,10 +772,48 @@
         // Live check every minute: has price crossed the live 4h target line?
         // (The 4h box only gets a new candle every 4 hours, so this catches the cross sooner.)
         function detectLiveBreach(price) {
+            if (!price) return;
             const s = boxTargets['4h'];
-            if (!s || !s.active || !price) return;
-            if (s.direction === 'bear' && price <= s.frozenPrice) startBreach('down', s.frozenPrice);
-            else if (s.direction === 'bull' && price >= s.frozenPrice) startBreach('up', s.frozenPrice);
+            if (s && s.active) {
+                if (s.direction === 'bear' && price <= s.frozenPrice) startBreach('down', s.frozenPrice);
+                else if (s.direction === 'bull' && price >= s.frozenPrice) startBreach('up', s.frozenPrice);
+            }
+            detectRangeBreak(price);
+        }
+
+        // ===== 4H RANGE BREAK =====
+        // Second way a breach can start: price goes UNDER the lowest number on the 4h chart (down)
+        // or OVER the highest number on it (up). The newest point is left out, so price can
+        // actually go beyond the range it is being measured against.
+        // rangeBlock: after a breach ends, no new range breach starts for that direction
+        // until price has been back inside the 4h range.
+        let rangeBlock = null; // { asset, dir }
+
+        function numOk(v) { return typeof v === 'number' && isFinite(v); }
+
+        function fourHourRange() {
+            const cd = canvasData['4h'];
+            if (!cd || !cd.prices || cd.prices.length < 20) return null;
+            let lo = Infinity, hi = -Infinity;
+            const n = cd.prices.length - 1; // leave out the newest point
+            for (let i = 0; i < n; i++) {
+                if (numOk(cd.prices[i])) { if (cd.prices[i] < lo) lo = cd.prices[i]; if (cd.prices[i] > hi) hi = cd.prices[i]; }
+                if (cd.a84 && numOk(cd.a84[i])) { if (cd.a84[i] < lo) lo = cd.a84[i]; if (cd.a84[i] > hi) hi = cd.a84[i]; }
+            }
+            if (!isFinite(lo) || !isFinite(hi)) return null;
+            return { bottom: lo, top: hi };
+        }
+
+        function detectRangeBreak(price) {
+            const r = fourHourRange();
+            if (!r || !price) return;
+            if (price >= r.bottom && price <= r.top) { // back inside the range
+                if (rangeBlock && rangeBlock.asset === currentAsset) rangeBlock = null;
+                return;
+            }
+            const dir = price < r.bottom ? 'down' : 'up';
+            if (rangeBlock && rangeBlock.asset === currentAsset && rangeBlock.dir === dir) return;
+            startBreach(dir, dir === 'down' ? r.bottom : r.top);
         }
 
         // What the 15m badge must show while a breach is on. null = no breach, badge works as normal.
@@ -810,6 +848,7 @@
             }
             if (finished) {
                 breachEndedKey = breachKey(breach.dir, breach.level);
+                rangeBlock = { asset: breach.asset, dir: breach.dir };
                 breach = null;
                 resetEscalation();
             }
@@ -842,6 +881,19 @@
                     const r = stepTarget(st, win, a84, win[win.length - 1][4]);
                     if (r.ready && r.hit) {
                         lastHit = { dir: st.direction === 'bear' ? 'down' : 'up', level: st.frozenPrice, since: candles[e].t + INTERVAL_MINUTES['4h'] * 60 * 1000 };
+                    }
+                    // Range break: this close is under the lowest (or over the highest) number of the window before it
+                    if (win.length >= 20) {
+                        let lo = Infinity, hi = -Infinity;
+                        for (let i = 0; i < win.length - 1; i++) {
+                            if (numOk(win[i][4])) { if (win[i][4] < lo) lo = win[i][4]; if (win[i][4] > hi) hi = win[i][4]; }
+                            if (numOk(a84[i])) { if (a84[i] < lo) lo = a84[i]; if (a84[i] > hi) hi = a84[i]; }
+                        }
+                        const cl = win[win.length - 1][4];
+                        if (isFinite(lo) && isFinite(hi) && numOk(cl)) {
+                            if (cl < lo) lastHit = { dir: 'down', level: lo, since: candles[e].t + INTERVAL_MINUTES['4h'] * 60 * 1000 };
+                            else if (cl > hi) lastHit = { dir: 'up', level: hi, since: candles[e].t + INTERVAL_MINUTES['4h'] * 60 * 1000 };
+                        }
                     }
                 }
                 if (!lastHit) return;
