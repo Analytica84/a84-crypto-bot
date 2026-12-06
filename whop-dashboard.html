@@ -364,6 +364,10 @@
         // and the 15m chart top / bottom numbers FROZEN at the moment of the breach.
         let breach = null;
         let breachEndedKey = ''; // remembers a breach that already finished so it does not restart
+        // === 15M -> 4H SEQUENCE ===
+        // When price goes past the top or bottom number of the 15m chart, the 4h is "in play" and the
+        // 4h top / bottom numbers are LOCKED here as fixed reference lines.
+        let fourHourWatch = null; // { asset, top, bottom }
         const BREACH_MAX_DAYS = 14; // safety stop: a breach this old is dropped, so the badge never stays stuck
 
         // === CANDLE CAP — matches confirmed real cycle lengths, same for every asset ===
@@ -759,14 +763,17 @@
         }
 
         // The 4h target line was crossed. dir = 'down' or 'up', level = that target line.
-        function startBreach(dir, level, since) {
+        // kind 'target' = the 4h target line was hit (ends when price passes the daily AND weekly targets).
+        // kind 'range'  = price went past the locked 4h numbers (ends when price is back inside them).
+        function startBreach(dir, level, since, kind, lock) {
             if (breachKey(dir, level) === breachEndedKey) return;
             escalate(currentAsset); // strip comes up (does nothing if it is already up)
             // Same breach still going? keep the numbers frozen at the first moment.
             if (breach && breach.asset === currentAsset && breach.dir === dir && (!breach.inside || breach.level === level)) return;
             const b = chartBounds('15m');
             if (!b) return;
-            breach = { asset: currentAsset, dir: dir, level: level, top: b.top, bottom: b.bottom, inside: false, since: since || Date.now() };
+            breach = { asset: currentAsset, kind: kind || 'target', dir: dir, level: level, top: b.top, bottom: b.bottom,
+                       lockTop: lock ? lock.top : null, lockBottom: lock ? lock.bottom : null, inside: false, since: since || Date.now() };
         }
 
         // Live check every minute: has price crossed the live 4h target line?
@@ -778,24 +785,24 @@
                 if (s.direction === 'bear' && price <= s.frozenPrice) startBreach('down', s.frozenPrice);
                 else if (s.direction === 'bull' && price >= s.frozenPrice) startBreach('up', s.frozenPrice);
             }
-            detectRangeBreak(price);
+            detectSequenceBreak(price);
         }
 
-        // ===== 4H RANGE BREAK =====
-        // Second way a breach can start: price goes UNDER the lowest number on the 4h chart (down)
-        // or OVER the highest number on it (up). The newest point is left out, so price can
-        // actually go beyond the range it is being measured against.
-        // rangeBlock: after a breach ends, no new range breach starts for that direction
-        // until price has been back inside the 4h range.
-        let rangeBlock = null; // { asset, dir }
+        // ===== 15M -> 4H SEQUENCE =====
+        // Step 1: price goes past the top or bottom number of the 15m chart -> the 4h is in play and
+        //         the 4h top / bottom numbers are LOCKED as fixed reference lines (fourHourWatch).
+        // Step 2: price goes past a locked 4h number -> breach starts, the daily / weekly strip comes up.
+        // A crash skips steps: if price is already past the 4h numbers, both steps happen at once.
+        // The breach is over when price is back inside the locked 4h numbers (see checkBreachEnd).
 
         function numOk(v) { return typeof v === 'number' && isFinite(v); }
 
-        function fourHourRange() {
-            const cd = canvasData['4h'];
-            if (!cd || !cd.prices || cd.prices.length < 20) return null;
+        // Top and bottom numbers of a chart. The newest point is left out so price can actually go beyond them.
+        function chartRange(tf, minPoints) {
+            const cd = canvasData[tf];
+            if (!cd || !cd.prices || cd.prices.length < minPoints) return null;
             let lo = Infinity, hi = -Infinity;
-            const n = cd.prices.length - 1; // leave out the newest point
+            const n = cd.prices.length - 1;
             for (let i = 0; i < n; i++) {
                 if (numOk(cd.prices[i])) { if (cd.prices[i] < lo) lo = cd.prices[i]; if (cd.prices[i] > hi) hi = cd.prices[i]; }
                 if (cd.a84 && numOk(cd.a84[i])) { if (cd.a84[i] < lo) lo = cd.a84[i]; if (cd.a84[i] > hi) hi = cd.a84[i]; }
@@ -804,16 +811,23 @@
             return { bottom: lo, top: hi };
         }
 
-        function detectRangeBreak(price) {
-            const r = fourHourRange();
-            if (!r || !price) return;
-            if (price >= r.bottom && price <= r.top) { // back inside the range
-                if (rangeBlock && rangeBlock.asset === currentAsset) rangeBlock = null;
-                return;
+        function detectSequenceBreak(price) {
+            if (!price) return;
+            const running = breach && breach.asset === currentAsset;
+            if (running && breach.kind === 'range') return; // already up: checkBreachEnd watches it
+            const r15 = chartRange('15m', 20);
+            const r4 = chartRange('4h', 20);
+            if (!r15 || !r4) return;
+            const out15 = price < r15.bottom || price > r15.top;
+            const out4 = price < r4.bottom || price > r4.top;
+            if (!fourHourWatch || fourHourWatch.asset !== currentAsset) {
+                if (!out15 && !out4) return; // 15m not broken: the 4h is not in play
+                fourHourWatch = { asset: currentAsset, top: r4.top, bottom: r4.bottom }; // lock the 4h numbers
             }
-            const dir = price < r.bottom ? 'down' : 'up';
-            if (rangeBlock && rangeBlock.asset === currentAsset && rangeBlock.dir === dir) return;
-            startBreach(dir, dir === 'down' ? r.bottom : r.top);
+            const w = fourHourWatch;
+            if (price < w.bottom) startBreach('down', w.bottom, null, 'range', w);
+            else if (price > w.top) startBreach('up', w.top, null, 'range', w);
+            else if (!out15 && !running) fourHourWatch = null; // inside the locked numbers and back inside the 15m numbers: not in play any more
         }
 
         // What the 15m badge must show while a breach is on. null = no breach, badge works as normal.
@@ -831,11 +845,22 @@
             return price < breach.bottom ? 'SELL' : 'BUY';
         }
 
-        // The breach is over when price has gone past BOTH the daily and weekly targets
-        // (or it is older than the safety stop). Then the strip goes away and the badge works as normal.
+        // A target breach is over when price has gone past BOTH the daily and weekly targets
+        // (or it is older than the safety stop). A range breach is over when price is back inside
+        // the locked 4h numbers. Then the strip goes away and the badge works as normal.
         function checkBreachEnd() {
             if (!breach || breach.asset !== currentAsset) return;
             const price = currentLivePrice();
+            if (breach.kind === 'range') {
+                const tooOld = Date.now() - breach.since > BREACH_MAX_DAYS * 86400000;
+                const inside = price && price >= breach.lockBottom && price <= breach.lockTop;
+                if (tooOld || inside) {
+                    breach = null;
+                    fourHourWatch = null;
+                    resetEscalation();
+                }
+                return;
+            }
             let finished = false;
             if (Date.now() - breach.since > BREACH_MAX_DAYS * 86400000) finished = true;
             if (!finished && price && escState.asset === currentAsset) {
@@ -848,7 +873,6 @@
             }
             if (finished) {
                 breachEndedKey = breachKey(breach.dir, breach.level);
-                rangeBlock = { asset: breach.asset, dir: breach.dir };
                 breach = null;
                 resetEscalation();
             }
@@ -875,6 +899,7 @@
                 const st = { frozenPrice: null, direction: null, maxGap: 0, active: false };
                 const first = raw.length >= cap ? cap - 1 : 14;
                 let lastHit = null;
+                let ep = null; // a range breach episode: first close outside the window, with that window's numbers locked
                 for (let e = first; e < raw.length; e++) {
                     const win = raw.slice(Math.max(0, e + 1 - cap), e + 1);
                     const a84 = calcA84Target(win);
@@ -882,7 +907,8 @@
                     if (r.ready && r.hit) {
                         lastHit = { dir: st.direction === 'bear' ? 'down' : 'up', level: st.frozenPrice, since: candles[e].t + INTERVAL_MINUTES['4h'] * 60 * 1000 };
                     }
-                    // Range break: this close is under the lowest (or over the highest) number of the window before it
+                    // Range episode: a close under the lowest (or over the highest) number of the window before it
+                    // starts it and LOCKS that window's numbers. It ends when a close is back inside them.
                     if (win.length >= 20) {
                         let lo = Infinity, hi = -Infinity;
                         for (let i = 0; i < win.length - 1; i++) {
@@ -891,9 +917,18 @@
                         }
                         const cl = win[win.length - 1][4];
                         if (isFinite(lo) && isFinite(hi) && numOk(cl)) {
-                            if (cl < lo) lastHit = { dir: 'down', level: lo, since: candles[e].t + INTERVAL_MINUTES['4h'] * 60 * 1000 };
-                            else if (cl > hi) lastHit = { dir: 'up', level: hi, since: candles[e].t + INTERVAL_MINUTES['4h'] * 60 * 1000 };
+                            if (ep && cl >= ep.lo && cl <= ep.hi) ep = null;
+                            if (!ep && (cl < lo || cl > hi)) ep = { dir: cl < lo ? 'down' : 'up', lo: lo, hi: hi, since: candles[e].t + INTERVAL_MINUTES['4h'] * 60 * 1000 };
                         }
+                    }
+                }
+                // A range episode still running (price not back inside its locked numbers) brings the breach and the strip back.
+                if (ep && !(breach && breach.asset === asset) && Date.now() - ep.since <= BREACH_MAX_DAYS * 86400000) {
+                    const livePx = currentLivePrice() || raw[raw.length - 1][4];
+                    const stillOut = ep.dir === 'down' ? livePx < ep.lo : livePx > ep.hi;
+                    if (stillOut) {
+                        startBreach(ep.dir, ep.dir === 'down' ? ep.lo : ep.hi, ep.since, 'range', { top: ep.hi, bottom: ep.lo });
+                        checkPublicBridgeAlert();
                     }
                 }
                 if (!lastHit) return;
@@ -1236,6 +1271,7 @@ function connect() {
             if (publicBadge) publicBadge.innerHTML = '';
             TIMEFRAMES.forEach(tf => { boxTargets[tf] = { frozenPrice: null, direction: null, maxGap: 0, active: false }; });
             breach = null; // forget the old asset's breach
+            fourHourWatch = null; // and its locked 4h numbers
             breachEndedKey = '';
             resetEscalation(); // hide the daily/weekly strip and forget the old asset
 
@@ -1247,13 +1283,13 @@ function connect() {
             }
 
             const switchedTo = currentAsset;
-            loadAllCharts(switchedTo).then(() => rebuildBreach(switchedTo));
+            loadAllCharts(switchedTo).then(() => rebuildBreach(switchedTo)).then(() => checkPublicBridgeAlert());
             setTimeout(checkPublicBridgeAlert, 2000);
             fetchTrades();
         });
 
         connect();
-        loadAllCharts(currentAsset).then(() => rebuildBreach(currentAsset));
+        loadAllCharts(currentAsset).then(() => rebuildBreach(currentAsset)).then(() => checkPublicBridgeAlert());
         setTimeout(checkPublicBridgeAlert, 2000);
         setInterval(() => {
             TIMEFRAMES.forEach(tf => updateCandles(currentAsset, HL_INTERVALS[tf], tf));
