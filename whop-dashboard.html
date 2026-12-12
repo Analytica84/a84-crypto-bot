@@ -367,7 +367,11 @@
         // === 15M -> 4H SEQUENCE ===
         // When price goes past the top or bottom number of the 15m chart, the 4h is "in play" and the
         // 4h top / bottom numbers are LOCKED here as fixed reference lines.
-        let fourHourWatch = null; // { asset, top, bottom }
+        let fourHourWatch = null; // the MARK: { asset, top, bottom, markedAt, dir } saved at the 15m break
+        let markArmed = true;     // false after a mark ends: no new mark until price is back inside the 15m numbers
+        function currentMarks() { return fourHourWatch && fourHourWatch.asset === currentAsset ? fourHourWatch : null; }
+        function redraw4hMarks() { const cd = canvasData['4h']; if (cd) drawChart('chart-4h', cd.prices, cd.a84, null, currentMarks()); }
+        function setWatch(w) { fourHourWatch = w; redraw4hMarks(); }
         const BREACH_MAX_DAYS = 14; // safety stop: a breach this old is dropped, so the badge never stays stuck
 
         // === CANDLE CAP — matches confirmed real cycle lengths, same for every asset ===
@@ -472,7 +476,17 @@
             return '$' + value.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
         }
 
-        function drawChart(canvasId, prices, a84targets, frozenTarget) {
+        // Exact price as the exchange gives it: at least 2 decimals, more when the price has more (XLM 0.1192, not 0.12).
+        function fmtPx(v) {
+            const n = typeof v === 'number' ? v : parseFloat(v);
+            if (!isFinite(n)) return '\u2014';
+            const str = String(n);
+            if (str.indexOf('e') >= 0) return n.toFixed(8).replace(/0+$/, '').replace(/\.$/, '.00');
+            const d = (str.split('.')[1] || '').length;
+            return n.toFixed(Math.max(2, Math.min(d, 8)));
+        }
+
+        function drawChart(canvasId, prices, a84targets, frozenTarget, marks) {
             const canvas = document.getElementById(canvasId);
             if (!canvas) return;
             const ctx = canvas.getContext('2d');
@@ -485,7 +499,6 @@
             if (prices.length < 2) return;
 
             const allVals = [...prices, ...a84targets];
-            if (frozenTarget && frozenTarget.active) allVals.push(frozenTarget.frozenPrice);
             const minV = Math.min(...allVals);
             const maxV = Math.max(...allVals);
             const range = maxV - minV || 1;
@@ -527,23 +540,52 @@
             a84targets.forEach((v, i) => { i === 0 ? ctx.moveTo(toX(i, a84targets.length), toY(v)) : ctx.lineTo(toX(i, a84targets.length), toY(v)); });
             ctx.stroke();
 
-            if (frozenTarget && frozenTarget.active) {
-                const color = frozenTarget.direction === 'bull' ? '#00ff00' : '#ff0000';
-                const y = toY(frozenTarget.frozenPrice);
-                ctx.beginPath();
-                ctx.strokeStyle = color;
-                ctx.lineWidth = 1.5;
+            // 4H MARKS (4h card only): the 4H top (green) and bottom (red) saved at the 15m break.
+            // The old dashed target lines are no longer drawn. The scale is NOT stretched for the marks:
+            // a mark that is off the chart is pinned to the edge with an arrow and its number.
+            if (marks && isFinite(marks.top) && isFinite(marks.bottom)) {
+                const topLimit = 10, botLimit = H - 8;
+                const items = [
+                    { v: marks.top, color: '#00ff00' },
+                    { v: marks.bottom, color: '#ff0000' }
+                ].map(m => {
+                    const rawY = toY(m.v);
+                    const pinned = rawY < topLimit ? 'top' : (rawY > botLimit ? 'bottom' : null);
+                    return { v: m.v, color: m.color, pinned: pinned, y: pinned === 'top' ? topLimit : (pinned === 'bottom' ? botLimit : rawY) };
+                });
+                // two pinned labels on the same edge: keep them apart (the higher number sits higher)
+                const hi = items[0].v >= items[1].v ? items[0] : items[1];
+                const lo = hi === items[0] ? items[1] : items[0];
+                if (hi.pinned === 'bottom' && lo.pinned === 'bottom') hi.y = lo.y - 12;
+                if (hi.pinned === 'top' && lo.pinned === 'top') lo.y = hi.y + 12;
                 ctx.shadowColor = 'transparent';
                 ctx.shadowBlur = 0;
-                ctx.setLineDash([6, 4]);
-                ctx.moveTo(0, y);
-                ctx.lineTo(chartW, y);
-                ctx.stroke();
-                ctx.setLineDash([]);
-                ctx.font = '10px "Segoe UI", sans-serif';
-                ctx.fillStyle = color;
-                ctx.textAlign = 'left';
-                ctx.fillText(formatPrice(currentAsset, frozenTarget.frozenPrice), chartW + 8, y + 3);
+                items.forEach(m => {
+                    ctx.beginPath();
+                    ctx.strokeStyle = m.color;
+                    ctx.lineWidth = 1.5;
+                    ctx.setLineDash([6, 4]);
+                    ctx.moveTo(0, m.y);
+                    ctx.lineTo(chartW, m.y);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                    ctx.font = '10px "Segoe UI", sans-serif';
+                    const label = formatPrice(currentAsset, m.v);
+                    if (m.pinned) {
+                        const text = (m.pinned === 'top' ? '\u25B2' : '\u25BC') + label;
+                        ctx.textAlign = 'right';
+                        const tw = ctx.measureText(text).width;
+                        ctx.fillStyle = 'rgba(0,0,0,0.85)';
+                        ctx.fillRect(chartW - tw - 6, m.y - 9, tw + 6, 12);
+                        ctx.fillStyle = m.color;
+                        ctx.fillText(text, chartW - 3, m.y + 1);
+                        ctx.textAlign = 'left';
+                    } else {
+                        ctx.fillStyle = m.color;
+                        ctx.textAlign = 'left';
+                        ctx.fillText(label, chartW + 8, m.y + 3);
+                    }
+                });
             }
         }
 
@@ -597,7 +639,7 @@
                 };
 
                 canvasData[tfId] = { prices, a84 };
-                drawChart('chart-' + tfId, prices, a84, frozenTarget);
+                drawChart('chart-' + tfId, prices, a84, frozenTarget, tfId === '4h' ? currentMarks() : null);
                 updateA84Label(tfId, a84[a84.length - 1]);
             } catch(e) {
                 console.log('Init candle error:', interval, e);
@@ -644,7 +686,7 @@
                 const frozenTarget = updateTargetPersistence(tfId, state.candles, a84, lastCandle[4]);
 
                 canvasData[tfId] = { prices, a84 };
-                drawChart('chart-' + tfId, prices, a84, frozenTarget);
+                drawChart('chart-' + tfId, prices, a84, frozenTarget, tfId === '4h' ? currentMarks() : null);
                 updateA84Label(tfId, a84[a84.length - 1]);
             } catch(e) {
                 console.log('Update candle error:', interval, e);
@@ -805,8 +847,9 @@
             const n = cd.prices.length - 1;
             for (let i = 0; i < n; i++) {
                 if (numOk(cd.prices[i])) { if (cd.prices[i] < lo) lo = cd.prices[i]; if (cd.prices[i] > hi) hi = cd.prices[i]; }
-                if (cd.a84 && numOk(cd.a84[i])) { if (cd.a84[i] < lo) lo = cd.a84[i]; if (cd.a84[i] > hi) hi = cd.a84[i]; }
             }
+            // Closes only, newest still-forming candle left out. The pink line is NOT used here:
+            // it is rescaled to the newest price on every candle, which made the range slide with price.
             if (!isFinite(lo) || !isFinite(hi)) return null;
             return { bottom: lo, top: hi };
         }
@@ -821,13 +864,15 @@
             const out15 = price < r15.bottom || price > r15.top;
             const out4 = price < r4.bottom || price > r4.top;
             if (!fourHourWatch || fourHourWatch.asset !== currentAsset) {
+                if (!markArmed) { if (!out15) markArmed = true; return; } // a mark just ended: wait until price is back inside the 15m numbers
                 if (!out15 && !out4) return; // 15m not broken: the 4h is not in play
-                fourHourWatch = { asset: currentAsset, top: r4.top, bottom: r4.bottom }; // lock the 4h numbers
+                // MARK the 4h numbers (the newest, still-forming candle is left out of them)
+                setWatch({ asset: currentAsset, top: r4.top, bottom: r4.bottom, markedAt: Date.now(), dir: (price > r15.top || price > r4.top) ? 'up' : 'down' });
             }
             const w = fourHourWatch;
             if (price < w.bottom) startBreach('down', w.bottom, null, 'range', w);
             else if (price > w.top) startBreach('up', w.top, null, 'range', w);
-            else if (!out15 && !running) fourHourWatch = null; // inside the locked numbers and back inside the 15m numbers: not in play any more
+            else if (!out15 && !running) setWatch(null); // inside the marked numbers and back inside the 15m numbers: not in play any more
         }
 
         // What the 15m badge must show while a breach is on. null = no breach, badge works as normal.
@@ -856,7 +901,8 @@
                 const inside = price && price >= breach.lockBottom && price <= breach.lockTop;
                 if (tooOld || inside) {
                     breach = null;
-                    fourHourWatch = null;
+                    setWatch(null);
+                    markArmed = false;
                     resetEscalation();
                 }
                 return;
@@ -880,6 +926,53 @@
 
         // On page load / asset switch: replay the 4h history with the same target math,
         // find the latest 4h hit, and bring the breach (and the strip) back. Every visitor sees the same thing.
+        // Replays the 15m -> 4h sequence over history. Same steps as detectSequenceBreak / checkBreachEnd,
+        // one 15m candle at a time (its close is the price). Returns the mark still standing and any breach still running.
+        function replaySequence(c15, c4) {
+            const ms15 = INTERVAL_MINUTES['15m'] * 60000;
+            const cap15 = CANDLE_CAP['15m'], cap4 = CANDLE_CAP['4h'];
+            const toRaw = c => [0, parseFloat(c.h), parseFloat(c.l), 0, parseFloat(c.c), parseFloat(c.v)];
+            const r15all = c15.map(toRaw), r4all = c4.map(toRaw);
+            const rangeOf = (win) => {
+                let lo = Infinity, hi = -Infinity;
+                for (let i = 0; i < win.length - 1; i++) {
+                    if (numOk(win[i][4])) { if (win[i][4] < lo) lo = win[i][4]; if (win[i][4] > hi) hi = win[i][4]; }
+                }
+                return (isFinite(lo) && isFinite(hi)) ? { bottom: lo, top: hi } : null;
+            };
+            const cutoff = Date.now() - BREACH_MAX_DAYS * 86400000;
+            let watch = null, ep = null, armed = true, j = -1;
+            const first = r15all.length >= cap15 ? cap15 - 1 : 19;
+            for (let k = first; k < r15all.length; k++) {
+                const t = c15[k].t;
+                if (t + ms15 < cutoff) continue;
+                while (j + 1 < c4.length && c4[j + 1].t <= t) j++;
+                if (j < 0) continue;
+                const w4 = r4all.slice(Math.max(0, j + 1 - cap4), j + 1);
+                const w15 = r15all.slice(Math.max(0, k + 1 - cap15), k + 1);
+                if (w4.length < 20 || w15.length < 20) continue;
+                const r4 = rangeOf(w4), r15 = rangeOf(w15);
+                const price = w15[w15.length - 1][4];
+                if (!r4 || !r15 || !numOk(price)) continue;
+                const out15 = price < r15.bottom || price > r15.top;
+                const out4 = price < r4.bottom || price > r4.top;
+                const when = t + ms15;
+                if (ep) {
+                    if (price >= watch.bottom && price <= watch.top) { ep = null; watch = null; armed = false; } // back inside the marked numbers: over
+                    else continue;
+                }
+                if (!watch) {
+                    if (!armed) { if (!out15) armed = true; continue; }
+                    if (!out15 && !out4) continue;
+                    watch = { top: r4.top, bottom: r4.bottom, markedAt: when, dir: (price > r15.top || price > r4.top) ? 'up' : 'down' };
+                }
+                if (price < watch.bottom) { if (!ep) ep = { dir: 'down', since: when }; }
+                else if (price > watch.top) { if (!ep) ep = { dir: 'up', since: when }; }
+                else if (!out15 && !ep) watch = null;
+            }
+            return { watch: watch, ep: ep, armed: armed };
+        }
+
         async function rebuildBreach(asset) {
             try {
                 const cap = CANDLE_CAP['4h'];
@@ -899,7 +992,6 @@
                 const st = { frozenPrice: null, direction: null, maxGap: 0, active: false };
                 const first = raw.length >= cap ? cap - 1 : 14;
                 let lastHit = null;
-                let ep = null; // a range breach episode: first close outside the window, with that window's numbers locked
                 for (let e = first; e < raw.length; e++) {
                     const win = raw.slice(Math.max(0, e + 1 - cap), e + 1);
                     const a84 = calcA84Target(win);
@@ -907,29 +999,35 @@
                     if (r.ready && r.hit) {
                         lastHit = { dir: st.direction === 'bear' ? 'down' : 'up', level: st.frozenPrice, since: candles[e].t + INTERVAL_MINUTES['4h'] * 60 * 1000 };
                     }
-                    // Range episode: a close under the lowest (or over the highest) number of the window before it
-                    // starts it and LOCKS that window's numbers. It ends when a close is back inside them.
-                    if (win.length >= 20) {
-                        let lo = Infinity, hi = -Infinity;
-                        for (let i = 0; i < win.length - 1; i++) {
-                            if (numOk(win[i][4])) { if (win[i][4] < lo) lo = win[i][4]; if (win[i][4] > hi) hi = win[i][4]; }
-                            if (numOk(a84[i])) { if (a84[i] < lo) lo = a84[i]; if (a84[i] > hi) hi = a84[i]; }
-                        }
-                        const cl = win[win.length - 1][4];
-                        if (isFinite(lo) && isFinite(hi) && numOk(cl)) {
-                            if (ep && cl >= ep.lo && cl <= ep.hi) ep = null;
-                            if (!ep && (cl < lo || cl > hi)) ep = { dir: cl < lo ? 'down' : 'up', lo: lo, hi: hi, since: candles[e].t + INTERVAL_MINUTES['4h'] * 60 * 1000 };
-                        }
-                    }
                 }
-                // A range episode still running (price not back inside its locked numbers) brings the breach and the strip back.
-                if (ep && !(breach && breach.asset === asset) && Date.now() - ep.since <= BREACH_MAX_DAYS * 86400000) {
-                    const livePx = currentLivePrice() || raw[raw.length - 1][4];
-                    const stillOut = ep.dir === 'down' ? livePx < ep.lo : livePx > ep.hi;
-                    if (stillOut) {
-                        startBreach(ep.dir, ep.dir === 'down' ? ep.lo : ep.hi, ep.since, 'range', { top: ep.hi, bottom: ep.lo });
-                        checkPublicBridgeAlert();
+                // The 15m -> 4h sequence, replayed over the last 14 days of 15m and 4h candles with the SAME rules the
+                // live check uses, so a reload gives the same MARK (4h top / bottom) and the same breach as the live page.
+                try {
+                    const start15 = endTime - (CANDLE_CAP['15m'] + BREACH_MAX_DAYS * 96) * INTERVAL_MINUTES['15m'] * 60 * 1000;
+                    const res15 = await fetch('https://api.hyperliquid.xyz/info', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ type: 'candleSnapshot', req: { coin: asset, interval: HL_INTERVALS['15m'], startTime: start15, endTime: endTime }, dex: getDex(asset) })
+                    });
+                    const c15 = await res15.json();
+                    if (asset !== currentAsset) return;
+                    if (Array.isArray(c15) && c15.length >= 60) {
+                        const seq = replaySequence(c15, candles);
+                        if (seq.watch && !(fourHourWatch && fourHourWatch.asset === asset)) {
+                            markArmed = seq.armed;
+                            setWatch(Object.assign({ asset: asset }, seq.watch));
+                        }
+                        if (seq.watch && seq.ep && !(breach && breach.asset === asset) && Date.now() - seq.ep.since <= BREACH_MAX_DAYS * 86400000) {
+                            const livePx = currentLivePrice() || raw[raw.length - 1][4];
+                            const stillOut = seq.ep.dir === 'down' ? livePx < seq.watch.bottom : livePx > seq.watch.top;
+                            if (stillOut) {
+                                startBreach(seq.ep.dir, seq.ep.dir === 'down' ? seq.watch.bottom : seq.watch.top, seq.ep.since, 'range', seq.watch);
+                                checkPublicBridgeAlert();
+                            }
+                        }
                     }
+                } catch (e) {
+                    console.log('Replay sequence error:', e);
                 }
                 if (!lastHit) return;
                 if (Date.now() - lastHit.since > BREACH_MAX_DAYS * 86400000) return;
@@ -1173,8 +1271,8 @@
                 openHtml += '<span style="color: #00ffff; font-weight: bold; min-width: 52px;">' + displayCoin + '</span>';
                 openHtml += '<span style="color: ' + sideColor + '; font-weight: bold; min-width: 45px;">' + sideText + '</span>';
                 openHtml += '<span style="display: inline-flex; flex-direction: column; gap: 3px; text-align: left;">';
-                openHtml += '<span style="display: block; color: #ffffff; font-size: 11px;">Entry: ' + p.entryPx.toFixed(2) + '</span>';
-                openHtml += '<span style="display: block; color: #ffffff; font-size: 11px;">Mark: ' + (markPx ? markPx.toFixed(2) : '—') + '</span>';
+                openHtml += '<span style="display: block; color: #ffffff; font-size: 11px;">Entry: ' + fmtPx(p.entryPx) + '</span>';
+                openHtml += '<span style="display: block; color: #ffffff; font-size: 11px;">Mark: ' + (markPx ? fmtPx(markPx) : '—') + '</span>';
                 openHtml += '</span>';
                 openHtml += '<span style="color: ' + pnlColor + '; font-weight: bold; min-width: 55px;">' + pnlDisplay + '</span>';
                 openHtml += '</div>';
@@ -1203,7 +1301,7 @@
                     const dir = fill.dir || '';
                     const isLong = dir.includes('Long') || dir.includes('Buy');
                     const sideColor = isLong ? '#00ff00' : '#ff0000';
-                    const px = parseFloat(fill.px).toFixed(2);
+                    const px = fmtPx(fill.px);
                     const sz = parseFloat(fill.sz).toFixed(4);
                     const time = new Date(fill.time).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
 
@@ -1271,7 +1369,8 @@ function connect() {
             if (publicBadge) publicBadge.innerHTML = '';
             TIMEFRAMES.forEach(tf => { boxTargets[tf] = { frozenPrice: null, direction: null, maxGap: 0, active: false }; });
             breach = null; // forget the old asset's breach
-            fourHourWatch = null; // and its locked 4h numbers
+            fourHourWatch = null; // and its marked 4h numbers
+            markArmed = true;
             breachEndedKey = '';
             resetEscalation(); // hide the daily/weekly strip and forget the old asset
 
