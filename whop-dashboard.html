@@ -707,7 +707,33 @@
             return currentAsset.startsWith('xyz:') ? xyzLivePrice : livePrice;
         }
 
-        // Same target math as every other box, run once on daily or weekly candles.
+        // Daily / weekly strip only: same OBV line as every other box, but scaled between the lowest LOW and the
+        // highest HIGH of the window (not the closes), so a deep wick shows up in the forecast like it does on TradingView.
+        // candles: [0, high, low, 0, close, volume]. The five chart boxes still use calcA84Target.
+        function calcEscTarget(candles) {
+            let obv = 0;
+            const obvArr = [0];
+            for (let i = 1; i < candles.length; i++) {
+                const close = candles[i][4], prevClose = candles[i-1][4], vol = candles[i][5];
+                if (close > prevClose) obv += vol;
+                else if (close < prevClose) obv -= vol;
+                obvArr.push(obv);
+            }
+            let minP = Infinity, maxP = -Infinity;
+            for (let i = 0; i < candles.length; i++) {
+                if (candles[i][2] < minP) minP = candles[i][2];
+                if (candles[i][1] > maxP) maxP = candles[i][1];
+            }
+            let minO = Infinity, maxO = -Infinity;
+            for (let i = 0; i < obvArr.length; i++) {
+                if (obvArr[i] < minO) minO = obvArr[i];
+                if (obvArr[i] > maxO) maxO = obvArr[i];
+            }
+            const rangeO = maxO - minO || 1;
+            return minP + ((obvArr[obvArr.length - 1] - minO) / rangeO) * (maxP - minP);
+        }
+
+        // Daily or weekly target for the strip (OBV scaled between lowest low and highest high).
         async function fetchEscTarget(asset, tf) {
             try {
                 const endTime = Date.now();
@@ -720,8 +746,7 @@
                 const candles = await res.json();
                 if (!Array.isArray(candles) || candles.length < 2) return { na: true };
                 const raw = candles.map(c => [0, parseFloat(c.h), parseFloat(c.l), 0, parseFloat(c.c), parseFloat(c.v)]);
-                const a84 = calcA84Target(raw);
-                const target = a84[a84.length - 1];
+                const target = calcEscTarget(raw);
                 const lastClose = raw[raw.length - 1][4];
                 if (!isFinite(target) || !isFinite(lastClose)) return { na: true };
                 return { target: target, lastClose: lastClose };
