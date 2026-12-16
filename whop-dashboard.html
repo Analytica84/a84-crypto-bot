@@ -247,6 +247,14 @@
 <base target="_blank">
 <base target="_blank">
 <base target="_blank">
+<style>
+.separation-meter { max-width:1400px; margin:20px auto; background:rgba(0,0,0,0.9); border:2px solid #00ffff; border-radius:12px; padding:15px 30px; display:flex; align-items:center; gap:15px; box-shadow:0 0 20px rgba(0,255,255,0.2); }
+.meter-light { width:24px; height:24px; border-radius:50%; background:#333; border:2px solid #555; flex-shrink:0; }
+.meter-light.red{ background:#ff0000; box-shadow:0 0 15px #ff0000; }
+.meter-light.yellow{ background:#ffe600; box-shadow:0 0 15px #ffe600; }
+.meter-light.green{ background:#00ff00; box-shadow:0 0 15px #00ff00; }
+.meter-text{ font-size:16px; font-weight:700; color:#00ffff; text-transform:uppercase; letter-spacing:1px; }
+</style>
 </head>
 <body>
 
@@ -296,7 +304,12 @@
     </div>
 
     <!-- A84 TRADES PANEL -->
-    <div id="tradesPanel" style="text-align:center; margin: 20px auto; max-width: 1400px;">
+    <!-- SCALP LIGHT -->
+<div class="separation-meter">
+<div id="separation-light" class="meter-light yellow"></div>
+<div id="separation-text" class="meter-text">🟡 NO SCALP SETUP — WAIT</div>
+</div>
+<div id="tradesPanel" style="text-align:center; margin: 20px auto; max-width: 1400px;">
         <div style="background: rgba(0,0,0,0.9); border: 2px solid #ff1493; border-radius: 12px; padding: 15px 30px; box-shadow: 0 0 20px rgba(255,20,147,0.3);">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; border-bottom: 1px solid rgba(255,20,147,0.3); padding-bottom: 10px;">
                 <span style="color: #ff1493; font-size: 14px; font-weight: 900; text-transform: uppercase; letter-spacing: 2px;">A84 CURRENT TRADES</span>
@@ -1605,5 +1618,30 @@ function scaleIn(side, entry, daily, hour) {
     })();
     </script>
 
+<script>
+window.updateSeparationMeter = function () {
+  // SCALP LIGHT (William's rule). It only READS things the page already draws; it changes nothing.
+  //  LONG  : pink line ABOVE price on the 1m and on the 5m, and the 15m box is green (BUY)
+  //  SHORT : pink line BELOW price on the 1m and on the 5m, and the 15m box is red (SELL)
+  //  else  : no setup, wait
+  var light = document.getElementById('separation-light');
+  var text = document.getElementById('separation-text');
+  if (!light || !text) return;
+  var px = currentLivePrice() || livePrice;
+  var s1 = tfState['1m'], s5 = tfState['5m'];
+  var box = lastPublicSignal; // BUY = green box, SELL = red box: the same word the 15m box is showing now
+  var ready = px && s1 && s5 && s1.obv != null && s5.obv != null && (box === 'BUY' || box === 'SELL');
+  if (ready && s1.obv > px && s5.obv > px && box === 'BUY') {
+    light.className = 'meter-light green'; text.textContent = '🟢 SURF MODE — LONG SCALP SETUP';
+  } else if (ready && s1.obv < px && s5.obv < px && box === 'SELL') {
+    light.className = 'meter-light red'; text.textContent = '🔴 SURF MODE — SHORT SCALP SETUP';
+  } else {
+    light.className = 'meter-light yellow'; text.textContent = '🟡 NO SCALP SETUP — WAIT';
+  }
+};
+// keep the light in step with the live price and the 15m box (it only reads, it never writes to them)
+setInterval(function () { try { window.updateSeparationMeter(); } catch (e) {} }, 1000);
+
+</script>
 </body>
 </html>
