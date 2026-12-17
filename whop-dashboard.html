@@ -1633,5 +1633,39 @@ window.updateSeparationMeter = function () {
 setInterval(function () { try { window.updateSeparationMeter(); } catch (e) {} }, 1000);
 
 </script>
+<!-- SCALP LEVELS -->
+<style>.separation-meter{flex-wrap:wrap}#scalp-levels{flex-basis:100%;text-align:center;font-weight:700;line-height:1.7;color:#fff}#scalp-levels div:last-child{color:#ffe600}#scalp-levels:empty{display:none}</style>
+<script>
+(function () {
+    var box = document.createElement('div'); box.id = 'scalp-levels';
+    document.querySelector('.separation-meter').appendChild(box);
+    function num(id) {
+        var el = document.getElementById(id);
+        return el ? parseFloat(el.textContent.replace('A84:', '').replace(/[$,\s]/g, '')) : NaN;
+    }
+    function show() {
+        var dir = lastPublicSignal, html = '';
+        if (dir === 'BUY' || dir === 'SELL') {
+            var long = dir === 'BUY';
+            var es = document.getElementById('btn-es').classList.contains('active');
+            var side = function (tfs) {
+                return tfs.filter(function (t) { return tfState[t]; })
+                    .map(function (t) { return { t: t, v: num('a84-' + t), p: num('price-' + t) }; })
+                    .filter(function (x) { return x.v > 0 && x.p > 0 && (long ? x.v < x.p : x.v > x.p); })
+                    .sort(function (a, b) { return long ? b.v - a.v : a.v - b.v; });
+            };
+            var txt = function (x) { return formatPrice(currentAsset, x.v) + ' (' + x.t + ')'; };
+            var scalp = side(['1m', '5m', '15m']), adds = side(['4h', '1h']), rows = [];
+            if (scalp.length) rows.push('Scalp: ' + (long ? (es ? 'puede bajar a ' : 'could dip to ') : (es ? 'puede subir a ' : 'could rise to ')) + txt(scalp[scalp.length - 1]));
+            if (adds.length) rows.push((es ? 'Añadir en: ' : 'Scale in: ') + adds.map(txt).join(', '));
+            if (!rows.length) rows.push(es ? 'Sin nivel todavía' : 'No level yet');
+            rows.push(es ? 'No entres con todo' : 'Don’t go all in');
+            html = rows.map(function (r) { return '<div>' + r + '</div>'; }).join('');
+        }
+        box.innerHTML = html;
+    }
+    setInterval(show, 1000); show();
+})();
+</script>
 </body>
 </html>
