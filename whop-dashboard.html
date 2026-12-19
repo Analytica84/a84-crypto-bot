@@ -1658,7 +1658,7 @@ setInterval(function () { try { window.updateSeparationMeter(); } catch (e) {} }
             var scalp = side(['1m', '5m', '15m']), adds = side(['4h', '1h']), rows = [];
             if (scalp.length) rows.push('Scalp: ' + (long ? (es ? 'puede bajar a ' : 'could dip to ') : (es ? 'puede subir a ' : 'could rise to ')) + txt(scalp[scalp.length - 1]));
             if (adds.length) rows.push((es ? 'Añadir en: ' : 'Scale in: ') + adds.map(txt).join(', '));
-            if (!rows.length) rows.push(es ? 'Sin nivel todavía' : 'No level yet');
+            if (!rows.length) rows.push(es ? 'Ver objetivos' : 'See targets');
             rows.push(es ? 'No entres con todo' : 'Don’t go all in');
             html = rows.map(function (r) { return '<div>' + r + '</div>'; }).join('');
         }
