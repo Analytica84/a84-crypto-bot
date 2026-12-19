@@ -51,6 +51,10 @@ PUBLIC_FILES = {
     "/analytica84-landing.html": "analytica84-landing.html",
     "/a84-bolt-logo.jpg": "a84-bolt-logo.jpg",
     "/dash-preview.png": "dash-preview.png",
+    # Simulator (free, no login). Lives in the "simulator" folder.
+    "/simulator": "simulator/index.html",
+    "/simulator/": "simulator/index.html",
+    "/simulator/index.html": "simulator/index.html",
 }
 
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,}$")
