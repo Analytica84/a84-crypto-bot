@@ -1388,5 +1388,59 @@ q('calcBuy').addEventListener('click', function () { setSide('buy'); });
     setInterval(show, 1000); show();
 })();
 </script>
+<!-- FREE TRIAL LIMIT: 48 hours from first open, then "Time's up" screen. Pure addition. -->
+<style>
+#trialEnd{display:none;position:fixed;inset:0;z-index:2147483647;background:#000;color:#fff;font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;align-items:center;justify-content:center;text-align:center;padding:24px}
+#trialEnd.on{display:flex}
+#trialEnd .tbox{max-width:420px;border:2px solid #00c8ff;border-radius:16px;padding:32px 24px;background:#0a0a0a;box-shadow:0 0 24px rgba(0,200,255,.35)}
+#trialEnd h2{font-size:1.6rem;margin-bottom:12px;color:#00c8ff}
+#trialEnd p{font-size:1.05rem;line-height:1.5;margin-bottom:22px}
+#trialEnd a{display:inline-block;background:#00c8ff;color:#000;font-weight:700;text-decoration:none;padding:14px 26px;border-radius:10px;font-size:1.05rem}
+</style>
+<div id="trialEnd" role="dialog" aria-modal="true">
+<div class="tbox">
+<h2 id="trialH"></h2>
+<p id="trialP"></p>
+<a id="trialA" href="https://analytica84.com" target="_blank" rel="noopener"></a>
+</div>
+</div>
+<script>
+(function () {
+  var KEY = 'a84-trial-start';
+  var LIMIT_MS = 48 * 60 * 60 * 1000;
+  function isEs() {
+    var l = document.documentElement.lang;
+    if (l === 'es') return true;
+    try { return localStorage.getItem('a84-lang') === 'es'; } catch (e) { return false; }
+  }
+  function paint() {
+    var es = isEs();
+    document.getElementById('trialH').textContent = es ? 'Se acabó el tiempo' : 'Time\u2019s up';
+    document.getElementById('trialP').textContent = es
+      ? 'Tu prueba gratis de 48 horas terminó. Gracias por probar el simulador.'
+      : 'Your free 48-hour trial has ended. Thanks for trying the simulator.';
+    document.getElementById('trialA').textContent = es ? 'Visita analytica84.com' : 'Visit analytica84.com';
+  }
+  function check() {
+    var start;
+    try {
+      start = parseInt(localStorage.getItem(KEY), 10);
+      var now = Date.now();
+      if (!start || isNaN(start) || start > now) {
+        start = now;
+        localStorage.setItem(KEY, String(start));
+      }
+    } catch (e) { return; }
+    var box = document.getElementById('trialEnd');
+    if (Date.now() - start >= LIMIT_MS) {
+      paint();
+      box.className = 'on';
+      document.body.style.overflow = 'hidden';
+    }
+  }
+  check();
+  setInterval(check, 30000);
+})();
+</script>
 </body>
 </html>
