@@ -1140,10 +1140,26 @@ window.updateSeparationMeter = function () {
   // 4H LOCK MESSAGE (education only, "consider"): price at or past a LOCKED 4H number -> consider closing profitable positions.
   // It only READS the marked 4H numbers and the live price. It takes the place of the scalp message while it is on.
   var w4 = (fourHourWatch && fourHourWatch.asset === currentAsset) ? fourHourWatch : null;
-  var lock4 = null;
+  // No locked lines on this page yet (fresh load or just switched coin)? Read the 4H top and bottom straight from the 4H chart.
+  if (!w4 && typeof chartRange === 'function') { try { w4 = chartRange('4h', 20); } catch (e) { w4 = null; } }
+  var lockNow = null;
   if (w4 && px && isFinite(w4.top) && isFinite(w4.bottom)) {
-    if (px <= w4.bottom) lock4 = 'bottom'; else if (px >= w4.top) lock4 = 'top';
+    if (px <= w4.bottom) lockNow = 'bottom'; else if (px >= w4.top) lockNow = 'top';
   }
+  // The message STAYS ON after the hit. A bottom lock ends when price climbs to the top of the 5m chart; a top lock ends when price drops to the bottom of the 5m chart.
+  var held = window.a84LockHold || null;
+  if (held && held.asset !== currentAsset) held = null; // switched coin: start clean
+  if (lockNow) held = { asset: currentAsset, dir: lockNow };
+  else if (held) {
+    var r5 = null;
+    if (typeof chartRange === 'function') { try { r5 = chartRange('5m', 20); } catch (e) { r5 = null; } }
+    if (r5 && px) {
+      if (held.dir === 'bottom' && px >= r5.top) held = null;
+      else if (held.dir === 'top' && px <= r5.bottom) held = null;
+    }
+  }
+  window.a84LockHold = held;
+  var lock4 = held ? held.dir : null;
   window.a84Lock = lock4;
   if (lock4) {
     var esL = !!(document.getElementById('btn-es') && document.getElementById('btn-es').classList.contains('active'));
