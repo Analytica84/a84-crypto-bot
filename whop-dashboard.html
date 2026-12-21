@@ -1652,9 +1652,19 @@ window.updateSeparationMeter = function () {
   var s1 = tfState['1m'], s5 = tfState['5m'];
   var box = lastPublicSignal; // BUY = green box, SELL = red box: the same word the 15m box is showing now
   var ready = px && s1 && s5 && s1.obv != null && s5.obv != null && (box === 'BUY' || box === 'SELL');
-  if (ready && s1.obv > px && s5.obv > px && box === 'BUY') {
+  // DIRECTION (rule 1: color, direction, separation). Rising = the average of the last 3 points is higher than the average of 3 points that ended 5 back.
+  // Price line AND pink line must agree. +1 rising, -1 falling, 0 = not clear (counts as WAIT).
+  function leaning(tf) {
+    var cd = (typeof canvasData !== 'undefined') ? canvasData[tf] : null;
+    if (!cd || !cd.prices || !cd.a84 || cd.prices.length < 12 || cd.a84.length < 12) return 0;
+    function avg(a, from) { var s = 0, n = 0; for (var i = from; i < from + 3; i++) { var v = a[i]; if (typeof v === 'number' && isFinite(v)) { s += v; n++; } } return n ? s / n : NaN; }
+    function dir(a) { var L = a.length, now = avg(a, L - 3), before = avg(a, L - 8); if (!isFinite(now) || !isFinite(before)) return 0; return now > before ? 1 : (now < before ? -1 : 0); }
+    var dp = dir(cd.prices), da = dir(cd.a84);
+    return dp === da ? dp : 0;
+  }
+  if (ready && s1.obv > px && s5.obv > px && box === 'BUY' && leaning('1m') === 1 && leaning('5m') === 1) {
     light.className = 'meter-light green'; text.textContent = '🟢 SURF MODE — LONG SCALP SETUP';
-  } else if (ready && s1.obv < px && s5.obv < px && box === 'SELL') {
+  } else if (ready && s1.obv < px && s5.obv < px && box === 'SELL' && leaning('1m') === -1 && leaning('5m') === -1) {
     light.className = 'meter-light red'; text.textContent = '🔴 SURF MODE — SHORT SCALP SETUP';
   } else {
     light.className = 'meter-light yellow'; text.textContent = '🟡 NO SCALP SETUP — WAIT';
