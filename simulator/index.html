@@ -38,6 +38,10 @@ margin: -30px -30px 0 -30px;
 .lang-btn:hover, .lang-btn.active { background: #00ffff; color: #000000; box-shadow: 0 0 15px rgba(0,255,255,0.4); }
 .header { margin-bottom: 30px; background: #000000; }
 .asset-selector { position: relative; display: inline-block; }
+.asset-label { font-size: 11px; font-weight: 700; letter-spacing: 3px; color: #00ffff; text-align: center; margin-bottom: 4px; }
+.asset-wrap { position: relative; display: inline-block; }
+.asset-wrap .asset-dropdown { padding-right: 44px; }
+.asset-arrow { position: absolute; right: 16px; top: 50%; transform: translateY(-50%); color: #00ffff; font-size: 13px; pointer-events: none; text-shadow: 0 0 8px rgba(0,255,255,0.6); }
 .asset-dropdown { background: #000000 !important; color: #00ffff !important; border: 2px solid #00ffff !important; padding: 12px 30px; border-radius: 8px; font-size: 18px; font-weight: bold; cursor: pointer; box-shadow: 0 0 15px rgba(0,255,255,0.3); -webkit-appearance: none; -moz-appearance: none; appearance: none; outline: none; text-align: center; }
 .asset-dropdown option { background: #000000 !important; color: #00ffff !important; }
 .asset-dropdown optgroup { background: #000000 !important; color: #00ffff !important; font-weight: bold; }
@@ -156,7 +160,8 @@ body { padding: 15px; }
 <div class="header" style="text-align:center;padding:20px;">
 <div id="status" class="status">Connecting to Hyperliquid...</div>
 <div class="asset-selector" style="margin-top:8px;">
-<select class="asset-dropdown" id="assetDropdown">
+<div class="asset-label" data-en="ASSETS" data-es="ACTIVOS">ASSETS</div>
+<div class="asset-wrap"><select class="asset-dropdown" id="assetDropdown">
 <optgroup label="Crypto">
 <option value="BTC">🚀 BTC/USD</option>
 <option value="SOL">💎 SOL/USD</option>
@@ -170,7 +175,7 @@ body { padding: 15px; }
 <option value="xyz:CL">🛢️ WTI Oil</option>
 <option value="xyz:BRENTOIL">🛢️ Brent Oil</option>
 </optgroup>
-</select>
+</select><span class="asset-arrow">&#9660;</span></div>
 </div>
 <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;"><button type="button" id="calcOpen">Scale-in calc</button><button type="button" id="rulesOpen" data-en="2 Rules" data-es="2 Reglas">2 Rules</button></div>
 </div>
@@ -226,7 +231,16 @@ body { padding: 15px; }
 const TIMEFRAMES = ['4h','1h','15m','5m','1m'];
 const ESC_TIMEFRAMES = ['1d','1w']; // higher timeframes — only fetched after a 4h breach, never drawn as boxes
 const HL_INTERVALS = { '1m':'1m', '5m':'5m', '15m':'15m', '1h':'1h', '4h':'4h', '1d':'1d', '1w':'1w' };
-let currentAsset = 'BTC';
+        let currentAsset = (function () {
+            // Remember the last coin picked. A refresh comes back to it, and the coin button always matches the coin the page is really using.
+            var start = 'BTC', sel = document.getElementById('assetDropdown');
+            try {
+                var saved = localStorage.getItem('a84-asset');
+                if (saved && sel && Array.prototype.some.call(sel.options, function (o) { return o.value === saved; })) start = saved;
+            } catch (err) {}
+            if (sel) sel.value = start;
+            return start;
+        })();
 let ws;
 let canvasData = {};
 let tfState = {};
@@ -1036,6 +1050,7 @@ setTimeout(connect, 3000);
 }
 document.getElementById('assetDropdown').addEventListener('change', (e) => {
 currentAsset = e.target.value;
+try { localStorage.setItem('a84-asset', currentAsset); } catch (err) {}
 tfState = {};
 livePrice = 0;
 xyzLivePrice = 0;
@@ -1060,6 +1075,7 @@ loadAllCharts(switchedTo).then(() => rebuildBreach(switchedTo)).then(() => check
 setTimeout(checkPublicBridgeAlert, 2000);
 });
 connect();
+if (currentAsset.startsWith('xyz:')) startXyzPolling(currentAsset); // a saved TradFi coin needs its price feed started on load
 loadAllCharts(currentAsset).then(() => rebuildBreach(currentAsset)).then(() => checkPublicBridgeAlert());
 setTimeout(checkPublicBridgeAlert, 2000);
 setInterval(() => {
@@ -1149,7 +1165,14 @@ window.updateSeparationMeter = function () {
   // The message STAYS ON after the hit. A bottom lock ends when price climbs to the top of the 5m chart; a top lock ends when price drops to the bottom of the 5m chart.
   var held = window.a84LockHold || null;
   if (held && held.asset !== currentAsset) held = null; // switched coin: start clean
-  if (lockNow) held = { asset: currentAsset, dir: lockNow };
+  if (!held) { // fresh page or just switched coin: pick up a lock this coin was still holding
+    try {
+      var saved = JSON.parse(localStorage.getItem('a84-lock-' + currentAsset) || 'null');
+      if (saved && (saved.dir === 'bottom' || saved.dir === 'top') && isFinite(saved.t)) held = { asset: currentAsset, dir: saved.dir, t: saved.t };
+    } catch (err) {}
+  }
+  if (held && Date.now() - held.t > 24 * 3600 * 1000) held = null; // 24-hour safety net (after a flash crash the charts need about a day to settle)
+  if (lockNow) held = { asset: currentAsset, dir: lockNow, t: Date.now() };
   else if (held) {
     var r5 = null;
     if (typeof chartRange === 'function') { try { r5 = chartRange('5m', 20); } catch (e) { r5 = null; } }
@@ -1159,6 +1182,10 @@ window.updateSeparationMeter = function () {
     }
   }
   window.a84LockHold = held;
+  try { // remember the lock for this coin so a refresh does not lose it
+    if (held) localStorage.setItem('a84-lock-' + currentAsset, JSON.stringify({ dir: held.dir, t: held.t }));
+    else localStorage.removeItem('a84-lock-' + currentAsset);
+  } catch (err) {}
   var lock4 = held ? held.dir : null;
   window.a84Lock = lock4;
   if (lock4) {
