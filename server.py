@@ -24,6 +24,8 @@ import time
 import urllib.error
 import urllib.request
 
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("DATA_DIR", BASE_DIR)
 SUBMISSIONS_FILE = os.path.join(DATA_DIR, "submissions.json")
@@ -55,6 +57,9 @@ PUBLIC_FILES = {
     "/simulator": "simulator/index.html",
     "/simulator/": "simulator/index.html",
     "/simulator/index.html": "simulator/index.html",
+    "/simulator/manifest.webmanifest": "simulator/manifest.webmanifest",
+    "/simulator/icon-192.png": "simulator/icon-192.png",
+    "/simulator/icon-512.png": "simulator/icon-512.png",
 }
 
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,}$")
