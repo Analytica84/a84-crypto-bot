@@ -73,7 +73,8 @@ margin: -30px -30px 0 -30px;
 .nav-links.active { right: 0; }
 .hamburger { display: flex; }
 body { padding: 15px; }
-.navbar { margin: -15px -15px 0 -15px; }
+.navbar { margin: -15px -15px 0 -15px; position: static; padding: 0.5rem 1rem; }
+.nav-logo img { max-width: 100px; }
 .timeframe-grid { grid-template-columns: repeat(2, 1fr); }
 }
 @media(max-width: 480px) { .timeframe-grid { grid-template-columns: 1fr; } }
@@ -399,7 +400,8 @@ ctx.moveTo(0, y);
 ctx.lineTo(chartW, y);
 ctx.stroke();
 const label = formatPrice(currentAsset, val);
-ctx.fillText(label, chartW + 8, y + 3);
+const covered = marks && [marks.top, marks.bottom].some(v => isFinite(v) && Math.abs(toY(v) - y) < 13);
+if (!covered) ctx.fillText(label, chartW + 8, y + 3);
 }
 ctx.beginPath();
 ctx.strokeStyle = '#00ffff';
