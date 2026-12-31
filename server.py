@@ -259,7 +259,7 @@ def _gate_page(signed_in, note=""):
             "<div style='box-sizing:border-box;width:92%%;max-width:520px;margin:8px 0;padding:18px 24px;"
             "background:#061330;border:2px solid #00c8ff;border-radius:20px;box-shadow:0 0 30px rgba(0,200,255,.35)'>"
             "<div style='display:flex;gap:6px;margin-bottom:12px'><i style='flex:1;height:8px;border-radius:4px;background:#ff1744'></i><i style='flex:1;height:8px;border-radius:4px;background:#ff9100'></i><i style='flex:1;height:8px;border-radius:4px;background:#ffea00'></i><i style='flex:1;height:8px;border-radius:4px;background:#00e676'></i><i style='flex:1;height:8px;border-radius:4px;background:#00e5ff'></i><i style='flex:1;height:8px;border-radius:4px;background:#2979ff'></i><i style='flex:1;height:8px;border-radius:4px;background:#d500f9'></i></div>"
-            "<img src='/a84-bolt-logo.jpg' alt='' style='width:76px;height:76px;object-fit:cover;border-radius:50%%'>"
+            "<img src='/simulator/icon-512.png' alt='' style='width:90px;height:90px;object-fit:contain;border-radius:16px'>"
             "<h1 style='color:#00c8ff;letter-spacing:3px;margin:6px 0 2px;font-size:1.8rem'>ANALYTICA84</h1>"
             "<div style='color:#ff1493;font-weight:700;font-size:1.1rem'>Trading Dashboard Simulator</div>"
             "<p style='font-size:1.4rem;font-weight:700;line-height:1.3;margin:12px 0'>%s</p><p style='color:#ff1493'>%s</p>%s"
