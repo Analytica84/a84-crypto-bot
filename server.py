@@ -14,14 +14,18 @@ Config (Railway environment variables):
 If either WHOP value is missing, the paid dashboard stays closed (fails safe).
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import base64
+import hashlib
 import hmac
 import json
 import mimetypes
 import os
 import re
+import secrets
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -53,10 +57,7 @@ PUBLIC_FILES = {
     "/analytica84-landing.html": "analytica84-landing.html",
     "/a84-bolt-logo.jpg": "a84-bolt-logo.jpg",
     "/dash-preview.png": "dash-preview.png",
-    # Simulator (free, no login). Lives in the "simulator" folder.
-    "/simulator": "simulator/index.html",
-    "/simulator/": "simulator/index.html",
-    "/simulator/index.html": "simulator/index.html",
+    # Simulator extras. The simulator page itself is locked (see _sim_page).
     "/simulator/manifest.webmanifest": "simulator/manifest.webmanifest",
     "/simulator/icon-192.png": "simulator/icon-192.png",
     "/simulator/icon-512.png": "simulator/icon-512.png",
@@ -181,6 +182,85 @@ def _has_access(user_id, resource_id):
     return ok
 
 
+# --- Simulator lock: Sign in with Whop, then check the free 7-day access ---
+SIM_PRODUCT_ID = "prod_v4OMHCsHabklz"
+SIM_HOST = "sim.analytica84.com"
+SIM_REDIRECT = "https://" + SIM_HOST + "/simulator/callback"
+SIM_JOIN_URL = "https://whop.com/forex-crayon-trading-scripts/analytica84-free-48-hour-simulator/"    # free 7-day simulator on Whop
+SIM_TRIAL_URL = "https://whop.com/forex-crayon-trading-scripts/analytica84-intermarket-intellegence-dashboard/"  # Dashboard with the 30-day free trial
+SIM_PATHS = ("/simulator", "/simulator/", "/simulator/index.html")
+SESSION_SECONDS = 30 * 24 * 3600
+
+
+def _sign(text):
+    key = hashlib.sha256(("a84-sim|" + WHOP_API_KEY).encode()).digest()
+    return hmac.new(key, text.encode(), hashlib.sha256).hexdigest()
+
+
+def _pack(*parts):
+    """Signed cookie value: parts|expiry|signature."""
+    body = "|".join(parts)
+    return body + "|" + _sign(body)
+
+
+def _unpack(value, kind):
+    body, _, sig = (value or "").rpartition("|")
+    if not body or not hmac.compare_digest(sig.encode("utf-8", "replace"), _sign(body).encode()):
+        return None
+    parts = body.split("|")
+    try:
+        if parts[0] != kind or float(parts[-1]) < time.time():
+            return None
+    except ValueError:
+        return None
+    return parts[1:-1]
+
+
+def _cookie(name, value, age):
+    return "%s=%s; Path=/simulator; Max-Age=%d; HttpOnly; Secure; SameSite=Lax" % (name, value, age)
+
+
+def _whop_json(url, payload=None, token=None):
+    headers = {"Accept": "application/json", "User-Agent": "A84-Simulator/1.0"}
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode()
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, data=data, headers=headers)
+    with urllib.request.urlopen(req, timeout=8) as res:
+        return json.loads(res.read())
+
+
+def _gate_page(signed_in, note=""):
+    def button(href, en, es, main=False):
+        look = "background:#00c8ff;color:#000" if main else "border:2px solid #00c8ff;color:#00c8ff"
+        return ("<a href='%s' style='display:block;margin:12px 0;padding:14px;border-radius:10px;"
+                "text-decoration:none;font-weight:700;%s'>%s<br><small>%s</small></a>") % (href, look, en, es)
+
+    if signed_in:
+        head = "Your free access is not active<br><small>Tu acceso gratis no est&aacute; activo</small>"
+        buttons = (button(SIM_TRIAL_URL, "Try the Dashboard free for 30 days", "Prueba el Dashboard 30 d&iacute;as gratis", True)
+                   + button(SIM_JOIN_URL, "New here? Get 7 free days", "&iquest;Nuevo? Obt&eacute;n 7 d&iacute;as gratis")
+                   + button("/simulator", "I just joined, open it", "Ya me un&iacute;, abrir")
+                   + button("/simulator/logout", "Use another account", "Usar otra cuenta"))
+    else:
+        head = "Free for 7 days<br><small>Gratis por 7 d&iacute;as</small>"
+        buttons = (button(SIM_JOIN_URL, "1. Get your 7 free days", "1. Obt&eacute;n tus 7 d&iacute;as gratis", True)
+                   + button("/simulator/login", "2. Sign in with Whop", "2. Inicia sesi&oacute;n con Whop"))
+    return ("<!DOCTYPE html><html><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+            "<link rel='manifest' href='/simulator/manifest.webmanifest'>"
+            "<title>Analytica84 Simulator</title></head>"
+            "<body style='background:#000;color:#fff;font-family:Segoe UI,Tahoma,sans-serif;text-align:center;padding:32px 20px'>"
+            "<div style='max-width:420px;margin:0 auto'><h2 style='color:#00c8ff'>ANALYTICA84</h2>"
+            "<p style='font-size:1.3rem'>%s</p><p style='color:#ff1493'>%s</p>%s"
+            "<p style='font-size:.8rem;color:#aaa'>By joining, you agree we may email you offers. You can unsubscribe.<br>"
+            "Al unirte, aceptas que te enviemos ofertas por correo. Puedes darte de baja.</p>"
+            "</div></body></html>") % (head, note, buttons)
+
+
 DENIED_HTML = (
     "<!DOCTYPE html><html><head><meta charset='utf-8'>"
     "<meta name='viewport' content='width=device-width, initial-scale=1'>"
@@ -262,6 +342,89 @@ class Handler(BaseHTTPRequestHandler):
             return self._html(503, UNAVAILABLE_HTML, framable=True)
         return self._html(200, body, framable=True)
 
+    # --- simulator lock ---
+    def _read_cookie(self, name):
+        for part in self.headers.get("Cookie", "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == name:
+                return v
+        return ""
+
+    def _redirect(self, url, cookies=()):
+        self._headers(302, "text/plain")
+        self.send_header("Location", url)
+        for c in cookies:
+            self.send_header("Set-Cookie", c)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _sim_user(self):
+        parts = _unpack(self._read_cookie("a84_sim"), "s")
+        return parts[0] if parts and USER_RE.match(parts[0]) else None
+
+    def _sim_login(self):
+        if not _whop_enabled():
+            return self._html(503, UNAVAILABLE_HTML)
+        if self.headers.get("Host", "").split(":")[0] != SIM_HOST:
+            return self._redirect("https://" + SIM_HOST + "/simulator/login")
+        state, verifier, nonce = (secrets.token_urlsafe(32) for _ in range(3))
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+        query = urllib.parse.urlencode({
+            "response_type": "code", "client_id": WHOP_APP_ID, "redirect_uri": SIM_REDIRECT,
+            "scope": "openid profile email", "state": state, "nonce": nonce,
+            "code_challenge": challenge, "code_challenge_method": "S256",
+        })
+        saved = _pack("o", state, verifier, str(int(time.time()) + 600))
+        return self._redirect("https://api.whop.com/oauth/authorize?" + query,
+                              [_cookie("a84_oauth", saved, 600)])
+
+    def _sim_callback(self):
+        if not _whop_enabled():
+            return self._html(503, UNAVAILABLE_HTML)
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        code = query.get("code", [""])[0]
+        state = query.get("state", [""])[0]
+        saved = _unpack(self._read_cookie("a84_oauth"), "o")
+        failed = "Sign-in did not work. Please try again. / Int&eacute;ntalo otra vez."
+        if not code or not saved or not hmac.compare_digest(state.encode(), saved[0].encode()):
+            return self._html(400, _gate_page(False, failed))
+        try:
+            tokens = _whop_json("https://api.whop.com/oauth/token", {
+                "grant_type": "authorization_code", "code": code, "redirect_uri": SIM_REDIRECT,
+                "client_id": WHOP_APP_ID, "client_secret": WHOP_API_KEY, "code_verifier": saved[1],
+            })
+            info = _whop_json("https://api.whop.com/oauth/userinfo", token=tokens["access_token"])
+            user_id = info["sub"]
+            if not USER_RE.match(user_id):
+                raise ValueError("bad user")
+        except urllib.error.HTTPError as e:
+            print("Sim sign-in error:", e.code)
+            return self._html(502, _gate_page(False, failed))
+        except Exception as e:
+            print("Sim sign-in error:", type(e).__name__)
+            return self._html(502, _gate_page(False, failed))
+        session = _pack("s", user_id, str(int(time.time()) + SESSION_SECONDS))
+        return self._redirect("/simulator", [_cookie("a84_sim", session, SESSION_SECONDS),
+                                             _cookie("a84_oauth", "", 0)])
+
+    def _sim_page(self):
+        if not _whop_enabled():
+            return self._html(503, UNAVAILABLE_HTML)
+        user_id = self._sim_user()
+        if not user_id:
+            return self._html(200, _gate_page(False))
+        if not _rate_ok("sim:" + user_id, USER_RATE_LIMIT):
+            return self._html(429, UNAVAILABLE_HTML)
+        if not _has_access(user_id, SIM_PRODUCT_ID):
+            return self._html(200, _gate_page(True))
+        try:
+            with open(os.path.join(BASE_DIR, "simulator", "index.html"), "rb") as f:
+                body = f.read()
+        except OSError:
+            return self._html(503, UNAVAILABLE_HTML)
+        return self._html(200, body)
+
     def _is_admin(self):
         if not ADMIN_TOKEN:
             return False
@@ -326,6 +489,19 @@ class Handler(BaseHTTPRequestHandler):
                 "has_wallet": bool(s.get("wallet")),
             } for s in subs]
             return self._json(200, {"count": len(members), "members": members})
+
+        if path == "/simulator/login":
+            return self._sim_login()
+        if path == "/simulator/callback":
+            return self._sim_callback()
+        if path == "/simulator/logout":
+            return self._redirect("/simulator", [_cookie("a84_sim", "", 0)])
+        if path == "/simulator/check":
+            user_id = self._sim_user()
+            ok = bool(user_id) and _has_access(user_id, SIM_PRODUCT_ID)
+            return self._json(200 if ok else 403, {"ok": ok})
+        if path in SIM_PATHS:
+            return self._sim_page()
 
         m = EXP_RE.match(path)
         if m:
