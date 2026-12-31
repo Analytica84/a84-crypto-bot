@@ -402,7 +402,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             tokens = _whop_json("https://api.whop.com/oauth/token", {
                 "grant_type": "authorization_code", "code": code, "redirect_uri": SIM_REDIRECT,
-                "client_id": WHOP_APP_ID, "client_secret": WHOP_API_KEY, "code_verifier": saved[1],
+                "client_id": WHOP_APP_ID, "client_secret": os.environ.get("WHOP_CLIENT_SECRET", "").strip() or WHOP_API_KEY, "code_verifier": saved[1],
             })
             step = "userinfo"
             info = _whop_json("https://api.whop.com/oauth/userinfo", token=tokens["access_token"])
