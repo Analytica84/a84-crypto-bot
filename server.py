@@ -235,9 +235,10 @@ def _whop_json(url, payload=None, token=None):
 
 def _gate_page(signed_in, note=""):
     def button(href, en, es, main=False):
-        look = "background:#00c8ff;color:#000" if main else "border:2px solid #00c8ff;color:#00c8ff"
-        return ("<a href='%s' style='display:block;margin:12px 0;padding:14px;border-radius:10px;"
-                "text-decoration:none;font-weight:700;%s'>%s<br><small>%s</small></a>") % (href, look, en, es)
+        look = ("background:#00c8ff;color:#000;border:2px solid #00c8ff" if main
+                else "border:2px solid #00c8ff;color:#00c8ff")
+        return ("<a href='%s' style='display:block;margin:10px 0;padding:11px 14px;border-radius:12px;font-size:1.25rem;line-height:1.4;"
+                "text-decoration:none;font-weight:700;%s'>%s<br><span style='font-size:1rem;font-weight:400'>%s</span></a>") % (href, look, en, es)
 
     if signed_in:
         head = "Your free access is not active<br><small>Tu acceso gratis no est&aacute; activo</small>"
@@ -253,10 +254,16 @@ def _gate_page(signed_in, note=""):
             "<meta name='viewport' content='width=device-width, initial-scale=1'>"
             "<link rel='manifest' href='/simulator/manifest.webmanifest'>"
             "<title>Analytica84 Simulator</title></head>"
-            "<body style='background:#000;color:#fff;font-family:Segoe UI,Tahoma,sans-serif;text-align:center;padding:32px 20px'>"
-            "<div style='max-width:420px;margin:0 auto'><h2 style='color:#00c8ff'>ANALYTICA84</h2>"
-            "<p style='font-size:1.3rem'>%s</p><p style='color:#ff1493'>%s</p>%s"
-            "<p style='font-size:.8rem;color:#aaa'>By joining, you agree we may email you offers. You can unsubscribe.<br>"
+            "<body style='margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;"
+            "background:#000;color:#fff;font-family:Segoe UI,Tahoma,sans-serif;text-align:center'>"
+            "<div style='box-sizing:border-box;width:92%%;max-width:520px;margin:8px 0;padding:18px 24px;"
+            "background:#061330;border:2px solid #00c8ff;border-radius:20px;box-shadow:0 0 30px rgba(0,200,255,.35)'>"
+            "<div style='display:flex;gap:6px;margin-bottom:12px'><i style='flex:1;height:8px;border-radius:4px;background:#ff1744'></i><i style='flex:1;height:8px;border-radius:4px;background:#ff9100'></i><i style='flex:1;height:8px;border-radius:4px;background:#ffea00'></i><i style='flex:1;height:8px;border-radius:4px;background:#00e676'></i><i style='flex:1;height:8px;border-radius:4px;background:#00e5ff'></i><i style='flex:1;height:8px;border-radius:4px;background:#2979ff'></i><i style='flex:1;height:8px;border-radius:4px;background:#d500f9'></i></div>"
+            "<img src='/a84-bolt-logo.jpg' alt='' style='width:76px;height:76px;object-fit:cover;border-radius:50%%'>"
+            "<h1 style='color:#00c8ff;letter-spacing:3px;margin:6px 0 2px;font-size:1.8rem'>ANALYTICA84</h1>"
+            "<div style='color:#ff1493;font-weight:700;font-size:1.1rem'>Trading Dashboard Simulator</div>"
+            "<p style='font-size:1.4rem;font-weight:700;line-height:1.3;margin:12px 0'>%s</p><p style='color:#ff1493'>%s</p>%s"
+            "<p style='font-size:.9rem;color:#b8c4e0;line-height:1.5'>By joining, you agree we may email you offers. You can unsubscribe.<br>"
             "Al unirte, aceptas que te enviemos ofertas por correo. Puedes darte de baja.</p>"
             "</div></body></html>") % (head, note, buttons)
 
