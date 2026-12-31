@@ -395,22 +395,33 @@ class Handler(BaseHTTPRequestHandler):
         saved = _unpack(self._read_cookie("a84_oauth"), "o")
         failed = "Sign-in did not work. Please try again. / Int&eacute;ntalo otra vez."
         if not code or not saved or not hmac.compare_digest(state.encode(), saved[0].encode()):
-            return self._html(400, _gate_page(False, failed))
+            why = "no-code" if not code else "no-cookie" if not saved else "state"
+            print("Sim sign-in error:", why, flush=True)
+            return self._html(400, _gate_page(False, failed + "<br><small>Code: " + why + "</small>"))
+        step = "token"
         try:
             tokens = _whop_json("https://api.whop.com/oauth/token", {
                 "grant_type": "authorization_code", "code": code, "redirect_uri": SIM_REDIRECT,
                 "client_id": WHOP_APP_ID, "client_secret": WHOP_API_KEY, "code_verifier": saved[1],
             })
+            step = "userinfo"
             info = _whop_json("https://api.whop.com/oauth/userinfo", token=tokens["access_token"])
             user_id = info["sub"]
             if not USER_RE.match(user_id):
                 raise ValueError("bad user")
         except urllib.error.HTTPError as e:
-            print("Sim sign-in error:", e.code)
-            return self._html(502, _gate_page(False, failed))
+            try:
+                name = json.loads(e.read()).get("error")
+                name = name if isinstance(name, str) else (name or {}).get("type", "")
+            except Exception:
+                name = ""
+            why = "%s %s %s" % (step, e.code, re.sub(r"[^A-Za-z0-9_ ]", "", str(name or ""))[:40])
+            print("Sim sign-in error:", why, flush=True)
+            return self._html(502, _gate_page(False, failed + "<br><small>Code: " + why + "</small>"))
         except Exception as e:
-            print("Sim sign-in error:", type(e).__name__)
-            return self._html(502, _gate_page(False, failed))
+            why = "%s %s" % (step, type(e).__name__)
+            print("Sim sign-in error:", why, flush=True)
+            return self._html(502, _gate_page(False, failed + "<br><small>Code: " + why + "</small>"))
         session = _pack("s", user_id, str(int(time.time()) + SESSION_SECONDS))
         return self._redirect("/simulator", [_cookie("a84_sim", session, SESSION_SECONDS),
                                              _cookie("a84_oauth", "", 0)])
