@@ -220,7 +220,7 @@ def _cookie(name, value, age):
     return "%s=%s; Path=/simulator; Max-Age=%d; HttpOnly; Secure; SameSite=Lax" % (name, value, age)
 
 
-def _whop_json(url, payload=None, token=None):
+def _whop_json(url, payload=None, token=None, basic=None):
     headers = {"Accept": "application/json", "User-Agent": "A84-Simulator/1.0"}
     data = None
     if payload is not None:
@@ -228,9 +228,33 @@ def _whop_json(url, payload=None, token=None):
         headers["Content-Type"] = "application/json"
     if token:
         headers["Authorization"] = "Bearer " + token
+    if basic:
+        headers["Authorization"] = "Basic " + basic
     req = urllib.request.Request(url, data=data, headers=headers)
     with urllib.request.urlopen(req, timeout=8) as res:
         return json.loads(res.read())
+
+
+def _whop_token(code, verifier):
+    """Swap the sign-in code for a token. If Whop rejects our identity (401),
+    try the other two ways Whop accepts. PKCE protects all three."""
+    secret = os.environ.get("WHOP_CLIENT_SECRET", "").strip() or WHOP_API_KEY
+    body = {"grant_type": "authorization_code", "code": code, "redirect_uri": SIM_REDIRECT,
+            "client_id": WHOP_APP_ID, "code_verifier": verifier}
+    basic = base64.b64encode(("%s:%s" % (urllib.parse.quote(WHOP_APP_ID, safe=""),
+                                         urllib.parse.quote(secret, safe=""))).encode()).decode()
+    tries = (("secret-in-body", dict(body, client_secret=secret), None),
+             ("secret-in-header", body, basic),
+             ("no-secret", body, None))
+    for number, (name, payload, header) in enumerate(tries, 1):
+        try:
+            tokens = _whop_json("https://api.whop.com/oauth/token", payload, basic=header)
+            print("Sim sign-in token ok:", name, flush=True)
+            return tokens
+        except urllib.error.HTTPError as e:
+            print("Sim sign-in token refused:", name, e.code, flush=True)
+            if e.code != 401 or number == len(tries):
+                raise
 
 
 def _gate_page(signed_in, note=""):
@@ -400,10 +424,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._html(400, _gate_page(False, failed + "<br><small>Code: " + why + "</small>"))
         step = "token"
         try:
-            tokens = _whop_json("https://api.whop.com/oauth/token", {
-                "grant_type": "authorization_code", "code": code, "redirect_uri": SIM_REDIRECT,
-                "client_id": WHOP_APP_ID, "client_secret": os.environ.get("WHOP_CLIENT_SECRET", "").strip() or WHOP_API_KEY, "code_verifier": saved[1],
-            })
+            tokens = _whop_token(code, saved[1])
             step = "userinfo"
             info = _whop_json("https://api.whop.com/oauth/userinfo", token=tokens["access_token"])
             user_id = info["sub"]
